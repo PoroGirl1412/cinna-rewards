@@ -58,11 +58,12 @@ export class Serializer {
   async handle(request) {
     try {
       const { method, payload = {} } = await request.json();
-      if (!['getInitialData', 'addPoint', 'redeemReward', 'addCoupon', 'useCoupon', 'addWishlistItem', 'toggleWishlistItem', 'deleteHistoryRecord'].includes(method)) throw new InputError('ไม่พบคำสั่งนี้');
+      if (!['getInitialData', 'addPoint', 'redeemReward', 'addCoupon', 'useCoupon', 'addWishlistItem', 'toggleWishlistItem', 'reorderWishlistItem', 'deleteHistoryRecord'].includes(method)) throw new InputError('ไม่พบคำสั่งนี้');
       const rows = await this.readAll();
       if (method !== 'getInitialData') {
         const sheetIds = await this.sheetIds();
         const requests = mutate(method, payload, rows, sheetIds);
+        if (!requests.length) return Response.json(buildData(rows, this.env.SHEET_ID));
         await this.google(`https://sheets.googleapis.com/v4/spreadsheets/${this.env.SHEET_ID}:batchUpdate`, {
           method: 'POST', body: JSON.stringify({ requests })
         });
@@ -187,7 +188,26 @@ function mutate(method, payload, rows, ids) {
     const id = required(payload.id, 'ไม่พบรายการ');
     const row = findRow(rows.Wishlist, id);
     if (row < 1) throw new InputError('ไม่พบรายการนี้');
-    requests.push(update(ids, 'Wishlist', row, 6, [rows.Wishlist[row][6] === 'DONE' ? 'WISH' : 'DONE']));
+    const currentStatus = rows.Wishlist[row][6];
+    const done = typeof payload.done === 'boolean' ? payload.done : currentStatus !== 'DONE';
+    const status = done ? 'DONE' : 'WISH';
+    if (status !== currentStatus) requests.push(update(ids, 'Wishlist', row, 6, [status]));
+  } else if (method === 'reorderWishlistItem') {
+    const id = required(payload.id, 'ไม่พบรายการที่จะย้าย');
+    const targetId = required(payload.targetId, 'ไม่พบตำแหน่งที่จะวาง');
+    const row = findRow(rows.Wishlist, id);
+    const target = findRow(rows.Wishlist, targetId);
+    if (row < 1 || target < 1 || typeof payload.after !== 'boolean') throw new InputError('ไม่สามารถจัดลำดับรายการนี้ได้');
+    const jar = item => item[6] === 'DONE' ? 'done' : item[2];
+    if (jar(rows.Wishlist[row]) !== jar(rows.Wishlist[target])) throw new InputError('รายการอยู่คนละไห กรุณาลองอีกครั้ง');
+    // Sheets measures destinationIndex before removing the source row.
+    const destinationIndex = target + Number(payload.after);
+    if (row !== target && destinationIndex !== row && destinationIndex !== row + 1) {
+      requests.push({ moveDimension: {
+        source: { sheetId: ids.Wishlist, dimension: 'ROWS', startIndex: row, endIndex: row + 1 },
+        destinationIndex
+      } });
+    }
   } else if (method === 'deleteHistoryRecord') {
     const id = required(payload.id, 'ไม่พบรายการที่ต้องการลบ');
     const person = required(payload.person, 'กรุณาเลือกผู้ลบรายการ');
