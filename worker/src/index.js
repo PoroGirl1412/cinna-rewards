@@ -58,7 +58,7 @@ export class Serializer {
   async handle(request) {
     try {
       const { method, payload = {} } = await request.json();
-      if (!['getInitialData', 'addPoint', 'redeemReward', 'addCoupon', 'useCoupon', 'addWishlistItem', 'toggleWishlistItem', 'reorderWishlistItem', 'deleteHistoryRecord'].includes(method)) throw new InputError('ไม่พบคำสั่งนี้');
+      if (!['getInitialData', 'addPoint', 'redeemReward', 'addCoupon', 'useCoupon', 'addWishlistItem', 'toggleWishlistItem', 'reorderWishlistItem', 'deleteWishlistItem', 'deleteHistoryRecord'].includes(method)) throw new InputError('ไม่พบคำสั่งนี้');
       const rows = await this.readAll();
       if (method !== 'getInitialData') {
         const sheetIds = await this.sheetIds();
@@ -136,6 +136,7 @@ const remove = (ids, name, row) => ({ deleteDimension: { range: { sheetId: ids[n
 const history = (ids, action, person, detail, amount, tastyBefore, tastyAfter, cozyBefore, cozyAfter, note = '') => append(ids, 'History', [crypto.randomUUID(), new Date().toISOString(), action, person, detail, amount, tastyBefore, tastyAfter, cozyBefore, cozyAfter, note]);
 const coupon = (ids, type, name, person, source) => append(ids, 'Coupons', [crypto.randomUUID(), new Date().toISOString(), name, type, person, 'ACTIVE', '', '', source]);
 const findRow = (rows, id) => rows.findIndex((row, index) => index > 0 && row[0] === id);
+const deletedWishStatus = status => status === 'DELETED_WISH' || status === 'DELETED_DONE';
 const state = rows => Object.fromEntries(rows.slice(1).map(row => [row[0], row[1]]));
 const setState = (ids, rows, key, value) => {
   const row = findRow(rows, key);
@@ -189,6 +190,7 @@ function mutate(method, payload, rows, ids) {
     const row = findRow(rows.Wishlist, id);
     if (row < 1) throw new InputError('ไม่พบรายการนี้');
     const currentStatus = rows.Wishlist[row][6];
+    if (deletedWishStatus(currentStatus)) throw new InputError('รายการนี้ถูกลบแล้ว');
     const done = typeof payload.done === 'boolean' ? payload.done : currentStatus !== 'DONE';
     const status = done ? 'DONE' : 'WISH';
     if (status !== currentStatus) requests.push(update(ids, 'Wishlist', row, 6, [status]));
@@ -198,6 +200,7 @@ function mutate(method, payload, rows, ids) {
     const row = findRow(rows.Wishlist, id);
     const target = findRow(rows.Wishlist, targetId);
     if (row < 1 || target < 1 || typeof payload.after !== 'boolean') throw new InputError('ไม่สามารถจัดลำดับรายการนี้ได้');
+    if ([row, target].some(index => deletedWishStatus(rows.Wishlist[index][6]))) throw new InputError('รายการนี้ถูกลบแล้ว');
     const jar = item => item[6] === 'DONE' ? 'done' : item[2];
     if (jar(rows.Wishlist[row]) !== jar(rows.Wishlist[target])) throw new InputError('รายการอยู่คนละไห กรุณาลองอีกครั้ง');
     // Sheets measures destinationIndex before removing the source row.
@@ -207,6 +210,13 @@ function mutate(method, payload, rows, ids) {
         source: { sheetId: ids.Wishlist, dimension: 'ROWS', startIndex: row, endIndex: row + 1 },
         destinationIndex
       } });
+    }
+  } else if (method === 'deleteWishlistItem') {
+    const id = required(payload.id, 'ไม่พบรายการที่จะลบ');
+    const row = findRow(rows.Wishlist, id);
+    if (row >= 1 && !deletedWishStatus(rows.Wishlist[row][6])) {
+      const status = rows.Wishlist[row][6] === 'DONE' ? 'DELETED_DONE' : 'DELETED_WISH';
+      requests.push(update(ids, 'Wishlist', row, 6, [status]));
     }
   } else if (method === 'deleteHistoryRecord') {
     const id = required(payload.id, 'ไม่พบรายการที่ต้องการลบ');
@@ -254,7 +264,7 @@ function buildData(rows, sheetId) {
     rewards: Object.entries(REWARDS).map(([id, value]) => ({ id, ...value })),
     couponTypes: Object.entries(COUPON_TYPES).map(([id, value]) => ({ id, ...value })),
     coupons: dates(toObjects('Coupons'), ['created_at', 'used_at']),
-    wishlist: dates(toObjects('Wishlist'), ['created_at']),
+    wishlist: dates(toObjects('Wishlist').filter(item => !deletedWishStatus(item.status)), ['created_at']),
     history: dates(toObjects('History').slice(-30).reverse(), ['timestamp']),
     people: people.length ? people : [{ name: 'ฝน' }, { name: 'เบว' }],
     backendUrl: `https://docs.google.com/spreadsheets/d/${sheetId}/edit`
