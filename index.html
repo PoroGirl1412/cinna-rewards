@@ -21,6 +21,7 @@
     @media(max-width:720px){.app{padding-left:13px;padding-right:13px}.topbar{align-items:center}.brand-art-frame{width:82px;height:58px}.brand h1{font-size:24px}.person-select{max-width:110px}.hero{padding:16px}.quick-actions{grid-template-columns:1fr}.points-grid,.jar-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.reward-grid,.stamp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-row{grid-template-columns:1fr}.form-row .btn{width:100%}.history-wrap{overflow-x:auto}}
     @media(max-width:430px){.brand-art-frame{width:68px;height:50px}.brand h1{font-size:20px}.points-grid,.jar-grid{grid-template-columns:1fr}.point-card{display:grid;grid-template-columns:auto 1fr auto;column-gap:10px;align-items:center}.point-card .bar,.point-card .hint{grid-column:1/-1}.point-card h4{margin:0}.point-number{font-size:25px}.reward-grid{gap:8px}.reward{padding:12px 8px}.stamp-grid{grid-template-columns:1fr}.nav{bottom:8px}}
     .jar.done-jar:before{background:#c2b0ef}.wish-copy{flex:1;min-width:0;overflow-wrap:anywhere}.wish-grip{margin-left:auto;border:0;border-radius:8px;padding:1px 7px;background:#eef8fc;color:#527d99;font:700 16px/24px sans-serif;cursor:grab;touch-action:none;user-select:none;flex:0 0 auto}.wish-grip:active,.wish-grip[aria-pressed="true"]{cursor:grabbing}.wish-grip:focus-visible,.wish-check:focus-visible{outline:2px solid #548bb2;outline-offset:2px}.wish-item{position:relative}.wish-item.wish-dragging{opacity:.35}.wish-item.wish-before:before,.wish-item.wish-after:after{content:"";position:absolute;left:0;right:0;height:3px;border-radius:99px;background:#568fb5;pointer-events:none}.wish-item.wish-before:before{top:-2px}.wish-item.wish-after:after{bottom:-2px}.wish-item.done .wish-origin{text-decoration:none;display:inline-block;margin-top:4px}
+    .wish-delete{border:0;border-radius:8px;width:28px;height:28px;padding:0;background:#fff0f4;color:#a94562;font:700 20px/1 sans-serif;cursor:pointer;flex:0 0 auto}.wish-delete:hover{background:#ffdce6}.wish-delete:focus-visible{outline:2px solid #a94562;outline-offset:2px}
   </style>
 </head>
 <body>
@@ -124,13 +125,24 @@
         return '<div class="wish-item'+(done ? ' done' : '')+'" data-wish-id="'+escapeHtml(w.id)+'">'+
           '<button type="button" class="wish-check" aria-pressed="'+done+'" aria-label="'+label+' '+title+'">'+(done ? '✓' : '')+'</button>'+
           '<div class="wish-copy">'+title+'<small>'+escapeHtml(w.note || 'เพิ่มโดย '+w.created_by)+'</small>'+origin+'</div>'+
-          '<button type="button" class="wish-grip" aria-label="จัดลำดับ '+title+' ใช้ลูกศรขึ้นหรือลง" title="ลากเพื่อจัดลำดับ">⠿</button></div>';
+          '<button type="button" class="wish-grip" aria-label="จัดลำดับ '+title+' ใช้ลูกศรขึ้นหรือลง" title="ลากเพื่อจัดลำดับ">⠿</button>'+
+          '<button type="button" class="wish-delete" aria-label="ลบ '+title+'" title="ลบรายการ">×</button></div>';
       }).join('') : empty(WISH_JARS[type].icon, done ? 'ยังไม่มีรายการที่สำเร็จ' : 'ไหยังว่างอยู่');
     }
 
     function bindWishJars() {
       const jars = $('wishlist-jars');
       jars.addEventListener('click', event => {
+        const deleteButton = event.target.closest('.wish-delete');
+        if (deleteButton) {
+          if (wishSaving || wishDrag) return;
+          const id = deleteButton.closest('.wish-item').dataset.wishId;
+          const item = data.wishlist.find(w => w.id === id);
+          if (item && confirm('ลบ “'+item.title+'” ออกจาก Wishlist ใช่ไหม?')) {
+            saveWishChange('deleteWishlistItem', { id }, 'ลบรายการเรียบร้อยแล้ว');
+          }
+          return;
+        }
         const check = event.target.closest('.wish-check');
         if (!check) return;
         const row = check.closest('.wish-item');
